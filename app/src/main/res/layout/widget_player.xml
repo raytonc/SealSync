@@ -35,16 +35,28 @@
             android:paddingStart="12dp"
             android:paddingEnd="8dp">
 
+            <!--
+                A long title scrolls. A marquee only runs in a focused view, and widgets
+                cannot call setSelected(), so the title takes focus with <requestFocus />.
+                Only one view can hold focus, so the subtitle keeps its ellipsis.
+            -->
             <TextView
                 android:id="@+id/widget_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
+                android:ellipsize="marquee"
+                android:focusable="true"
+                android:focusableInTouchMode="true"
+                android:marqueeRepeatLimit="marquee_forever"
+                android:scrollHorizontally="true"
+                android:singleLine="true"
                 android:text="@string/player_nothing_playing"
                 android:textColor="@color/widget_text"
                 android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textStyle="bold">
+
+                <requestFocus />
+            </TextView>
 
             <TextView
                 android:id="@+id/widget_subtitle"
