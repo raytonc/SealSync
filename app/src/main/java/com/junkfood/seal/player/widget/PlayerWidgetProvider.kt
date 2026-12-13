@@ -53,7 +53,8 @@ class PlayerWidgetProvider : AppWidgetProvider() {
         /**
          * Below this height (dp, as placed in portrait) the widget uses its compact layouts.
          * On a Pixel 9a a 2-row widget is about 200dp and a 3-row one about 300dp; at those
-         * heights the full header left the list one or two rows.
+         * heights the top bar left the list one to three rows, so the compact layout drops it
+         * for a side panel of controls.
          */
         private const val COMPACT_BELOW_DP = 360
 
@@ -65,8 +66,8 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             return height in 1 until COMPACT_BELOW_DP
         }
 
-        private fun layout(context: Context, widgetId: Int): Int =
-            if (isCompact(context, widgetId)) R.layout.widget_player_compact else R.layout.widget_player
+        private fun layout(compact: Boolean): Int =
+            if (compact) R.layout.widget_player_compact else R.layout.widget_player
 
         /**
          * Rebuilds every placed widget from scratch, click handlers included.
@@ -98,7 +99,7 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             val ids = ids(context)
             if (ids.isEmpty()) return
             val manager = AppWidgetManager.getInstance(context)
-            ids.forEach { manager.partiallyUpdateAppWidget(it, header(context, layout(context, it))) }
+            ids.forEach { manager.partiallyUpdateAppWidget(it, header(context, isCompact(context, it))) }
             refreshArt(context, manager, ids)
             // The list keeps its scroll position. It used to jump to the playing row, but
             // that row's position was read before the list had redrawn, so it landed
@@ -116,7 +117,7 @@ class PlayerWidgetProvider : AppWidgetProvider() {
                 val px = dp(context, 48)
                 val art = uri?.let { Artwork.load(context, it, px, dp(context, 10).toFloat()) }
                 ids.forEach {
-                    val views = RemoteViews(context.packageName, layout(context, it))
+                    val views = RemoteViews(context.packageName, layout(isCompact(context, it)))
                     if (art == null) {
                         views.setViewVisibility(R.id.widget_art, View.GONE)
                     } else {
@@ -133,7 +134,8 @@ class PlayerWidgetProvider : AppWidgetProvider() {
         ).toInt()
 
         private fun build(context: Context, widgetId: Int): RemoteViews {
-            val views = header(context, layout(context, widgetId))
+            val compact = isCompact(context, widgetId)
+            val views = header(context, compact)
 
             val serviceIntent = Intent(context, PlayerWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -156,7 +158,8 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_previous, action(context, PlayerWidgetReceiver.ACTION_PREVIOUS))
             views.setOnClickPendingIntent(R.id.widget_play_pause, action(context, PlayerWidgetReceiver.ACTION_TOGGLE))
             views.setOnClickPendingIntent(R.id.widget_next, action(context, PlayerWidgetReceiver.ACTION_NEXT))
-            SEEK_ZONES.forEachIndexed { i, zone ->
+            // The compact layout has no progress bar to seek on.
+            if (!compact) SEEK_ZONES.forEachIndexed { i, zone ->
                 // Each zone seeks to its own centre, so the last one is just short of the end
                 // rather than at it, which would skip straight to the next track.
                 val fraction = (i + 0.5f) / SEEK_ZONES.size
@@ -195,15 +198,18 @@ class PlayerWidgetProvider : AppWidgetProvider() {
         /** Request codes for the seek zones, clear of the transport buttons' hash codes. */
         private const val SEEK_REQUEST_BASE = 1_000
 
-        /** Redraws only the progress bar and times, which change every few seconds. */
+        /**
+         * Redraws only the progress bar and times, which change every few seconds. The
+         * compact layout has neither.
+         */
         fun refreshProgress(context: Context) {
             val ids = ids(context)
             if (ids.isEmpty()) return
             val status = NowPlaying.status.value
             val track = PlayerLibrary.state.value.track(status.videoId)
             val manager = AppWidgetManager.getInstance(context)
-            ids.forEach {
-                val views = RemoteViews(context.packageName, layout(context, it))
+            ids.filterNot { isCompact(context, it) }.forEach {
+                val views = RemoteViews(context.packageName, R.layout.widget_player)
                 setProgress(views, status, track?.durationMs ?: 0L)
                 manager.partiallyUpdateAppWidget(it, views)
             }
@@ -225,15 +231,17 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        /** The now-playing text and the play/pause icon. */
-        private fun header(context: Context, layout: Int): RemoteViews {
-            val views = RemoteViews(context.packageName, layout)
+        /** The now-playing text, the progress and the play/pause icon. */
+        private fun header(context: Context, compact: Boolean): RemoteViews {
+            val views = RemoteViews(context.packageName, layout(compact))
             val status = NowPlaying.status.value
             val library = PlayerLibrary.state.value
             val track = library.track(status.videoId)
             val piece = library.pieceOf(status.videoId)
 
-            if (track == null) {
+            if (compact) {
+                // No now-playing text or progress bar in the side panel.
+            } else if (track == null) {
                 views.setTextViewText(R.id.widget_title, context.getString(R.string.player_nothing_playing))
                 views.setTextViewText(R.id.widget_subtitle, "")
             } else if (piece == null || piece.isSingle) {
@@ -248,7 +256,7 @@ class PlayerWidgetProvider : AppWidgetProvider() {
                 )
             }
 
-            setProgress(views, status, track?.durationMs ?: 0L)
+            if (!compact) setProgress(views, status, track?.durationMs ?: 0L)
             views.setImageViewResource(
                 R.id.widget_play_pause,
                 if (status.isPlaying) R.drawable.ic_widget_pause else R.drawable.ic_widget_play

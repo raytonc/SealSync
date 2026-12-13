@@ -86,8 +86,11 @@ class PlayerWidgetService : RemoteViewsService() {
                     // count moves under the duration.
                     views.setTextViewText(R.id.widget_row_subtitle, piece.performer)
                     views.setViewVisibility(R.id.widget_row_subtitle, visibleIf(piece.performer.isNotBlank()))
+                    // The compact row is one line shorter: the chevron already says it expands.
                     views.setTextViewText(
-                        R.id.widget_row_meta, "${formatDuration(piece.durationMs)}\n$parts"
+                        R.id.widget_row_meta,
+                        if (compact) formatDuration(piece.durationMs)
+                        else "${formatDuration(piece.durationMs)}\n$parts",
                     )
                     views.setViewVisibility(R.id.widget_row_chevron, View.VISIBLE)
                     views.setImageViewResource(
