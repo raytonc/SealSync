@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -37,7 +38,35 @@ class PlayerWidgetProvider : AppWidgetProvider() {
         manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
     }
 
+    /** A resize can cross [COMPACT_BELOW_DP], so the widget is rebuilt in its new layout. */
+    override fun onAppWidgetOptionsChanged(
+        context: Context, manager: AppWidgetManager, widgetId: Int, newOptions: Bundle,
+    ) {
+        manager.updateAppWidget(widgetId, build(context, widgetId))
+        @Suppress("DEPRECATION")
+        manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list)
+        refreshArt(context, manager, intArrayOf(widgetId))
+    }
+
     companion object {
+
+        /**
+         * Below this height (dp, as placed in portrait) the widget uses its compact layouts.
+         * On a Pixel 9a a 2-row widget is about 200dp and a 3-row one about 300dp; at those
+         * heights the full header left the list one or two rows.
+         */
+        private const val COMPACT_BELOW_DP = 360
+
+        /** Whether this widget is short enough for [R.layout.widget_player_compact]. */
+        fun isCompact(context: Context, widgetId: Int): Boolean {
+            val height = AppWidgetManager.getInstance(context).getAppWidgetOptions(widgetId)
+                .getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+            // 0 before the launcher has reported a size.
+            return height in 1 until COMPACT_BELOW_DP
+        }
+
+        private fun layout(context: Context, widgetId: Int): Int =
+            if (isCompact(context, widgetId)) R.layout.widget_player_compact else R.layout.widget_player
 
         /**
          * Rebuilds every placed widget from scratch, click handlers included.
@@ -69,7 +98,7 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             val ids = ids(context)
             if (ids.isEmpty()) return
             val manager = AppWidgetManager.getInstance(context)
-            ids.forEach { manager.partiallyUpdateAppWidget(it, header(context)) }
+            ids.forEach { manager.partiallyUpdateAppWidget(it, header(context, layout(context, it))) }
             refreshArt(context, manager, ids)
             // The list keeps its scroll position. It used to jump to the playing row, but
             // that row's position was read before the list had redrawn, so it landed
@@ -86,14 +115,16 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             App.applicationScope.launch(Dispatchers.IO) {
                 val px = dp(context, 48)
                 val art = uri?.let { Artwork.load(context, it, px, dp(context, 10).toFloat()) }
-                val views = RemoteViews(context.packageName, R.layout.widget_player)
-                if (art == null) {
-                    views.setViewVisibility(R.id.widget_art, View.GONE)
-                } else {
-                    views.setImageViewBitmap(R.id.widget_art, art)
-                    views.setViewVisibility(R.id.widget_art, View.VISIBLE)
+                ids.forEach {
+                    val views = RemoteViews(context.packageName, layout(context, it))
+                    if (art == null) {
+                        views.setViewVisibility(R.id.widget_art, View.GONE)
+                    } else {
+                        views.setImageViewBitmap(R.id.widget_art, art)
+                        views.setViewVisibility(R.id.widget_art, View.VISIBLE)
+                    }
+                    manager.partiallyUpdateAppWidget(it, views)
                 }
-                ids.forEach { manager.partiallyUpdateAppWidget(it, views) }
             }
         }
 
@@ -102,7 +133,7 @@ class PlayerWidgetProvider : AppWidgetProvider() {
         ).toInt()
 
         private fun build(context: Context, widgetId: Int): RemoteViews {
-            val views = header(context)
+            val views = header(context, layout(context, widgetId))
 
             val serviceIntent = Intent(context, PlayerWidgetService::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -170,10 +201,12 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val status = NowPlaying.status.value
             val track = PlayerLibrary.state.value.track(status.videoId)
-            val views = RemoteViews(context.packageName, R.layout.widget_player)
-            setProgress(views, status, track?.durationMs ?: 0L)
             val manager = AppWidgetManager.getInstance(context)
-            ids.forEach { manager.partiallyUpdateAppWidget(it, views) }
+            ids.forEach {
+                val views = RemoteViews(context.packageName, layout(context, it))
+                setProgress(views, status, track?.durationMs ?: 0L)
+                manager.partiallyUpdateAppWidget(it, views)
+            }
         }
 
         /**
@@ -193,8 +226,8 @@ class PlayerWidgetProvider : AppWidgetProvider() {
         }
 
         /** The now-playing text and the play/pause icon. */
-        private fun header(context: Context): RemoteViews {
-            val views = RemoteViews(context.packageName, R.layout.widget_player)
+        private fun header(context: Context, layout: Int): RemoteViews {
+            val views = RemoteViews(context.packageName, layout)
             val status = NowPlaying.status.value
             val library = PlayerLibrary.state.value
             val track = library.track(status.videoId)

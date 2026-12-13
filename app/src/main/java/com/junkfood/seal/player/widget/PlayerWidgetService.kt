@@ -1,5 +1,6 @@
 package com.junkfood.seal.player.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.util.TypedValue
@@ -18,13 +19,22 @@ import kotlinx.coroutines.runBlocking
 /** Supplies the widget's list rows: collapsed pieces, and the parts of expanded ones. */
 class PlayerWidgetService : RemoteViewsService() {
 
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext)
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(
+        applicationContext,
+        intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID),
+    )
 
-    private class Factory(private val context: Context) : RemoteViewsFactory {
+    private class Factory(
+        private val context: Context,
+        private val widgetId: Int,
+    ) : RemoteViewsFactory {
 
         private var snapshot: List<PlayerRow> = emptyList()
 
         private var currentId: String? = null
+
+        /** Re-read on every reload: a resize rebuilds the widget and reloads the list. */
+        private var compact = false
 
         override fun onCreate() = Unit
 
@@ -33,7 +43,7 @@ class PlayerWidgetService : RemoteViewsService() {
             runCatching { runBlocking { PlayerLibrary.ensureLoaded() } }
             snapshot = buildRows(PlayerLibrary.state.value.pieces, PlayerLibrary.expanded.value)
             currentId = NowPlaying.status.value.videoId
-
+            compact = PlayerWidgetProvider.isCompact(context, widgetId)
         }
 
         override fun onDestroy() {
@@ -43,7 +53,10 @@ class PlayerWidgetService : RemoteViewsService() {
         override fun getCount() = snapshot.size
 
         override fun getViewAt(position: Int): RemoteViews {
-            val views = RemoteViews(context.packageName, R.layout.widget_player_row)
+            val views = RemoteViews(
+                context.packageName,
+                if (compact) R.layout.widget_player_row_compact else R.layout.widget_player_row,
+            )
             val row = snapshot.getOrNull(position) ?: return views
             val fillIn = Intent()
 
@@ -121,7 +134,8 @@ class PlayerWidgetService : RemoteViewsService() {
 
         override fun getLoadingView(): RemoteViews? = null
 
-        override fun getViewTypeCount() = 1
+        /** The regular and the compact row. */
+        override fun getViewTypeCount() = 2
 
         override fun getItemId(position: Int): Long =
             snapshot.getOrNull(position)?.key?.hashCode()?.toLong() ?: position.toLong()
@@ -130,7 +144,7 @@ class PlayerWidgetService : RemoteViewsService() {
 
         /** Rows run on a binder thread, so reading the file here is allowed. */
         private fun setArt(views: RemoteViews, uri: String) {
-            val art = Artwork.load(context, uri, dp(40), dp(8).toFloat())
+            val art = Artwork.load(context, uri, dp(if (compact) 32 else 40), dp(8).toFloat())
             if (art == null) {
                 views.setViewVisibility(R.id.widget_row_art, View.INVISIBLE)
             } else {
