@@ -5,7 +5,10 @@
     the piece when tapped. The fill-in intents on the row and the line decide what a tap
     does.
 -->
-<!-- widget_player_row for the compact widget: shorter rows with smaller art. -->
+<!--
+    widget_player_row for the compact widget: one line, with smaller art. The code hides
+    the subtitle and the duration.
+-->
 <!-- android:tint, not app:tint: widgets are inflated by the launcher without AppCompat. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
@@ -14,20 +17,20 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
-    android:minHeight="40dp"
+    android:minHeight="36dp"
     android:orientation="horizontal"
     android:paddingStart="8dp"
     android:paddingEnd="4dp">
 
     <!--
         The thread line, shown only on a piece's parts. The touch target is the whole
-        indent (42dp) and the full row height; the line itself is a 2dp bar down its
+        indent (38dp) and the full row height; the line itself is a 2dp bar down its
         middle. Rows have no vertical padding and no dividers, so the bars join into one
         line from the first part to the last.
     -->
     <FrameLayout
         android:id="@+id/widget_row_thread"
-        android:layout_width="42dp"
+        android:layout_width="38dp"
         android:layout_height="match_parent"
         android:contentDescription="@string/player_collapse"
         android:visibility="gone">
@@ -44,8 +47,8 @@
     <!-- Artwork for pieces and single tracks; hidden on the parts of an expanded piece. -->
     <ImageView
         android:id="@+id/widget_row_art"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
         android:layout_marginEnd="10dp"
         android:importantForAccessibility="no"
         android:scaleType="centerCrop"

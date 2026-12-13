@@ -86,11 +86,8 @@ class PlayerWidgetService : RemoteViewsService() {
                     // count moves under the duration.
                     views.setTextViewText(R.id.widget_row_subtitle, piece.performer)
                     views.setViewVisibility(R.id.widget_row_subtitle, visibleIf(piece.performer.isNotBlank()))
-                    // The compact row is one line shorter: the chevron already says it expands.
                     views.setTextViewText(
-                        R.id.widget_row_meta,
-                        if (compact) formatDuration(piece.durationMs)
-                        else "${formatDuration(piece.durationMs)}\n$parts",
+                        R.id.widget_row_meta, "${formatDuration(piece.durationMs)}\n$parts"
                     )
                     views.setViewVisibility(R.id.widget_row_chevron, View.VISIBLE)
                     views.setImageViewResource(
@@ -126,6 +123,11 @@ class PlayerWidgetService : RemoteViewsService() {
             views.setViewPadding(
                 R.id.widget_row, dp(if (row is PlayerRow.Part) 0 else 8), 0, dp(4), 0
             )
+            // A compact row is the title alone: no performer, no duration.
+            if (compact) {
+                views.setViewVisibility(R.id.widget_row_subtitle, View.GONE)
+                views.setViewVisibility(R.id.widget_row_meta, View.GONE)
+            }
             views.setViewVisibility(R.id.widget_row_playing, visibleIf(isCurrent))
             views.setInt(
                 R.id.widget_row, "setBackgroundResource",
@@ -147,7 +149,7 @@ class PlayerWidgetService : RemoteViewsService() {
 
         /** Rows run on a binder thread, so reading the file here is allowed. */
         private fun setArt(views: RemoteViews, uri: String) {
-            val art = Artwork.load(context, uri, dp(if (compact) 32 else 40), dp(8).toFloat())
+            val art = Artwork.load(context, uri, dp(if (compact) 28 else 40), dp(8).toFloat())
             if (art == null) {
                 views.setViewVisibility(R.id.widget_row_art, View.INVISIBLE)
             } else {
