@@ -149,7 +149,7 @@ class PlayerWidgetService : RemoteViewsService() {
 
         /** Rows run on a binder thread, so reading the file here is allowed. */
         private fun setArt(views: RemoteViews, uri: String) {
-            val art = Artwork.load(context, uri, dp(if (compact) 28 else 40), dp(8).toFloat())
+            val art = Artwork.load(context, uri, dp(if (compact) 32 else 40), dp(8).toFloat())
             if (art == null) {
                 views.setViewVisibility(R.id.widget_row_art, View.INVISIBLE)
             } else {
