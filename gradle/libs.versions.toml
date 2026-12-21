@@ -1,7 +1,7 @@
 [versions]
 accompanist = "0.34.0"
 androidGradlePlugin = "8.7.3"
-androidxComposeBom = "2024.04.00-alpha01"
+androidxComposeBom = "2025.02.00"
 androidxComposeCompiler = "1.5.11"
 androidxCore = "1.12.0"
 androidMaterial = "1.11.0"
@@ -63,8 +63,7 @@ accompanist-pager-layouts = { group = "com.google.accompanist", name = "accompan
 accompanist-pager-indicators = { group = "com.google.accompanist", name = "accompanist-pager-indicators", version.ref = "accompanist" }
 accompanist-flowlayout = { group = "com.google.accompanist", name = "accompanist-flowlayout", version.ref = "accompanist" }
 
-#androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "androidxComposeBom" }
-androidx-compose-bom = { group = "dev.chrisbanes.compose", name = "compose-bom", version.ref = "androidxComposeBom" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "androidxComposeBom" }
 
 androidx-compose-foundation = { group = "androidx.compose.foundation", name = "foundation" }
 androidx-compose-material-iconsExtended = { group = "androidx.compose.material", name = "material-icons-extended" }
