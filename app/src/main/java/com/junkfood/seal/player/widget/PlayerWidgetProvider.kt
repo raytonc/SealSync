@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
 class PlayerWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        ids.forEach { manager.updateAppWidget(it, build(context, it)) }
+        ids.forEach { update(context, manager, it) }
         refreshArt(context, manager, ids)
         @Suppress("DEPRECATION")
         manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
@@ -42,7 +42,7 @@ class PlayerWidgetProvider : AppWidgetProvider() {
     override fun onAppWidgetOptionsChanged(
         context: Context, manager: AppWidgetManager, widgetId: Int, newOptions: Bundle,
     ) {
-        manager.updateAppWidget(widgetId, build(context, widgetId))
+        update(context, manager, widgetId)
         @Suppress("DEPRECATION")
         manager.notifyAppWidgetViewDataChanged(widgetId, R.id.widget_list)
         refreshArt(context, manager, intArrayOf(widgetId))
@@ -72,19 +72,27 @@ class PlayerWidgetProvider : AppWidgetProvider() {
         /**
          * Rebuilds every placed widget from scratch, click handlers included.
          *
-         * [refresh] only patches text and icons. Force-stopping the app cancels every
-         * PendingIntent it owns, which leaves the widget drawn but dead to taps until
-         * something sends a full update. Called on every process start, so opening the
-         * app is enough to bring it back.
+         * Force-stopping the app cancels every PendingIntent it owns, which leaves the
+         * widget drawn but dead to taps until something sends new ones. Called on every
+         * process start, so opening the app is enough to bring it back.
          */
         fun rebind(context: Context) {
             val ids = ids(context)
             if (ids.isEmpty()) return
             val manager = AppWidgetManager.getInstance(context)
-            ids.forEach { manager.updateAppWidget(it, build(context, it)) }
+            ids.forEach { update(context, manager, it) }
             @Suppress("DEPRECATION")
             manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_list)
             refreshArt(context, manager, ids)
+        }
+
+        /**
+         * Sends the full widget. The header goes first because the full update waits for the
+         * list to load, and a reload in the meantime must find live tap handlers.
+         */
+        private fun update(context: Context, manager: AppWidgetManager, widgetId: Int) {
+            manager.partiallyUpdateAppWidget(widgetId, header(context, isCompact(context, widgetId)))
+            manager.updateAppWidget(widgetId, build(context, widgetId))
         }
 
         fun ids(context: Context): IntArray =
@@ -145,6 +153,16 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             @Suppress("DEPRECATION")
             views.setRemoteAdapter(R.id.widget_list, serviceIntent)
             views.setEmptyView(R.id.widget_list, R.id.widget_empty)
+            return views
+        }
+
+        /**
+         * Attaches every tap handler. Part of each header update, not just the full one:
+         * reloading the list makes Android read back the widget it has stored and later
+         * write that whole copy again, so a reload that overlaps [rebind] would otherwise
+         * restore handlers a force-stop had cancelled, leaving the widget dead to taps.
+         */
+        private fun bindTaps(context: Context, views: RemoteViews, compact: Boolean) {
             // Mutable because each row fills in which piece or track it is.
             views.setPendingIntentTemplate(
                 R.id.widget_list,
@@ -184,7 +202,6 @@ class PlayerWidgetProvider : AppWidgetProvider() {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
             )
-            return views
         }
 
         private val SEEK_ZONES = intArrayOf(
@@ -231,7 +248,7 @@ class PlayerWidgetProvider : AppWidgetProvider() {
             )
         }
 
-        /** The now-playing text, the progress and the play/pause icon. */
+        /** The now-playing text, the progress, the play/pause icon and the tap handlers. */
         private fun header(context: Context, compact: Boolean): RemoteViews {
             val views = RemoteViews(context.packageName, layout(compact))
             val status = NowPlaying.status.value
@@ -265,6 +282,7 @@ class PlayerWidgetProvider : AppWidgetProvider() {
                 R.id.widget_play_pause,
                 context.getString(if (status.isPlaying) R.string.player_pause else R.string.player_play)
             )
+            bindTaps(context, views, compact)
             return views
         }
 
