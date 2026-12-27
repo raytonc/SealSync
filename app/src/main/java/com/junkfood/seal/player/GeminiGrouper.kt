@@ -43,14 +43,6 @@ object GeminiGrouper {
         "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
 
     /**
-     * Bump when [INSTRUCTIONS] changes what a grouping looks like, so libraries grouped
-     * under the old prompt are regrouped once.
-     *
-     * 1 -> 2: performers are full names instead of surnames.
-     */
-    const val PROMPT_VERSION = 2
-
-    /**
      * Tracks per request. Large enough that a typical library goes in one request, which
      * matters: a piece cut in two by a chunk boundary can only be rejoined by matching
      * titles. 800 tracks is roughly 25k output tokens, well inside Flash's limit.

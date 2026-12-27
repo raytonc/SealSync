@@ -8,11 +8,10 @@ import androidx.room.PrimaryKey
  * What the player knows about one downloaded track, cached so the library does not have to
  * open every audio file on each load.
  *
- * [pieceKey] ties consecutive tracks into one piece (the movements of a concerto, the
- * variations of a set). It is written by [com.junkfood.seal.player.PieceGrouper] and is
- * null for a track that has not been grouped yet, which the player shows on its own.
- * Tracks sharing a key are only merged where they are adjacent in play order, so a
- * reordered playlist never produces a piece whose tracks jump around.
+ * [pieceKey] ties tracks into one piece (the movements of a concerto, the variations of a
+ * set). It is written once, by [com.junkfood.seal.player.NewTrackGrouping] or a layout
+ * loaded by hand, and is null for a track that has not been grouped yet, which the player
+ * shows on its own.
  */
 @Entity
 data class TrackMetadata(
@@ -34,4 +33,9 @@ data class TrackMetadata(
     val piecePerformer: String? = null,
     /** This track's part within the piece, e.g. "II. Adagio". */
     val partLabel: String? = null,
+    /**
+     * This track's settled place in the list, recorded when it was grouped or by a layout
+     * loaded through [com.junkfood.seal.player.LibraryProvider]. Null until then.
+     */
+    val position: Int? = null,
 )

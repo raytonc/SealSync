@@ -133,6 +133,7 @@ object NotificationUtil {
         failedCount: Int = 0,
         cancelled: Boolean = false,
         error: String? = null,
+        heldDeletions: Int = 0,
     ) {
         // Removing a foreground notification requires stopForeground; cancel() alone won't do it.
         // The int overload and STOP_FOREGROUND_REMOVE are both API 24, and this module still
@@ -165,11 +166,13 @@ object NotificationUtil {
         // A run that aborted or lost tracks is worth a notification even though it moved no
         // files -- that used to be indistinguishable from a no-op sync, so it stayed silent.
         val worthReporting =
-            downloadedCount > 0 || deletedCount > 0 || failedCount > 0 || error != null
+            downloadedCount > 0 || deletedCount > 0 || failedCount > 0 || error != null ||
+                    heldDeletions > 0
         if (!worthReporting) return
 
         val title = when {
             error != null -> R.string.sync_result_failed
+            heldDeletions > 0 -> R.string.sync_result_held
             cancelled -> R.string.sync_result_cancelled
             else -> R.string.sync_complete
         }
@@ -178,6 +181,8 @@ object NotificationUtil {
                 ?.let { context.getString(R.string.sync_downloaded, it) },
             deletedCount.takeIf { it > 0 }
                 ?.let { context.getString(R.string.sync_deleted, it) },
+            heldDeletions.takeIf { it > 0 }
+                ?.let { context.getString(R.string.sync_held_deletions, it) },
             failedCount.takeIf { it > 0 }
                 ?.let { context.getString(R.string.sync_result_failed_count, it) },
         ).joinToString(", ")

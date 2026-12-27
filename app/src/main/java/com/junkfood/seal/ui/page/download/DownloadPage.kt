@@ -176,7 +176,7 @@ fun DownloadPage(
     LaunchedEffect(syncResult) {
         val result = syncResult ?: return@LaunchedEffect
         view.slightHapticFeedback()
-        if (result.error != null) return@LaunchedEffect
+        if (result.needsAttention) return@LaunchedEffect
         delay(6000)
         Downloader.clearSyncResult()
     }
@@ -290,6 +290,10 @@ fun DownloadPage(
                         SyncSummaryCard(
                             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                             result = result,
+                            onDeleteHeld = {
+                                Downloader.approveHeldDeletions()
+                                downloadAllCallback()
+                            },
                             onDismiss = { Downloader.clearSyncResult() },
                         )
                     }

@@ -138,4 +138,119 @@ class GroupingTest {
             titles.sortedWith(NaturalOrder),
         )
     }
+
+    private val library = listOf(
+        part("m1", "m", "Mozart: Symphony No. 40", "Gardiner"),
+        part("b1", "b", "Beethoven: Symphony No. 5", "Bernstein"),
+        part("b2", "b", "Beethoven: Symphony No. 5", "Bernstein"),
+    )
+
+    @Test
+    fun `an exported layout loads back unchanged`() {
+        val (queue, pieces) = arrangeAlphabetically(library)
+        val places = LibraryLayout.decode(
+            LibraryLayout.encode(pieces), queue.map { it.videoId }.toSet()
+        )
+        assertEquals(listOf("b1", "b2", "m1"), places.keys.toList())
+        assertEquals(places["b1"]!!.pieceKey, places["b2"]!!.pieceKey)
+        assertEquals("Beethoven: Symphony No. 5", places["b1"]!!.pieceTitle)
+        assertEquals("b2", places["b2"]!!.part)
+    }
+
+    @Test
+    fun `a layout keeps its order and new pieces are placed by letter`() {
+        val placed = listOf("m1", "b2", "b1")
+        val tracks = library.map { it.copy(position = placed.indexOf(it.videoId)) } +
+                part("a1", "a", "Bach: Partita", "Hahn") + part("z1", "z", "Zelenka: Trio", "X")
+        assertEquals(
+            listOf("a1", "m1", "b2", "b1", "z1"),
+            arrangeAlphabetically(tracks).first.map { it.videoId },
+        )
+    }
+
+    @Test
+    fun `a layout skips unknown tracks and refuses a repeated one`() {
+        fun file(vararg ids: String) =
+            ids.joinToString(",", """[{"title":"T","tracks":[""", "]}]") { """{"id":"$it"}""" }
+        assertEquals(setOf("a"), LibraryLayout.decode(file("a", "gone"), setOf("a")).keys)
+        assertTrue(runCatching { LibraryLayout.decode(file("a", "a"), setOf("a")) }.isFailure)
+        assertTrue(runCatching { LibraryLayout.decode(file("gone"), setOf("a")) }.isFailure)
+        assertTrue(runCatching { LibraryLayout.decode("not json", setOf("a")) }.isFailure)
+    }
+
+    private fun answer(vararg pieces: Int) = pieces.mapIndexed { i, p ->
+        GeminiGrouper.Assignment(pieceIndex = p, pieceTitle = "New $p", performer = "P$p", part = "part $i")
+    }
+
+    @Test
+    fun `new tracks are looked at with the piece on either side only`() {
+        val order = listOf(
+            track("a1", "a"), track("b1", "b"), track("b2", "b"), track("n", null),
+            track("c1", "c"), track("c2", "c"), track("d1", "d"), track("e1", "e"), track("m", null),
+        )
+        assertEquals(
+            listOf(listOf("b1", "b2", "n", "c1", "c2"), listOf("e1", "m")),
+            NewTrackGrouping.windows(order).map { w -> w.map { it.videoId } },
+        )
+        assertTrue(NewTrackGrouping.windows(order.filter { it.pieceKey != null }).isEmpty())
+    }
+
+    @Test
+    fun `a late movement joins its piece under the name it has`() {
+        val window = listOf(track("b1", "b", "I"), track("n", null), track("b3", "b", "III"), track("x", null))
+        val changed = NewTrackGrouping.apply(window, answer(0, 0, 0, 1)).associateBy { it.videoId }
+        assertEquals(setOf("n", "x"), changed.keys)
+        assertEquals("b", changed["n"]!!.pieceKey)
+        assertEquals("Piece b", changed["n"]!!.pieceTitle)
+        assertEquals("part 1", changed["n"]!!.partLabel)
+        assertEquals("New 1", changed["x"]!!.pieceTitle)
+        val (queue, pieces) = arrangeAlphabetically(window.map { changed[it.videoId] ?: it })
+        assertEquals(listOf(1, 3), pieces.map { it.tracks.size }.sorted())
+        assertEquals(listOf("b1", "n", "b3"), queue.map { it.videoId }.filter { it != "x" })
+    }
+
+    @Test
+    fun `an answer that disagrees with grouped pieces cannot change them`() {
+        // It splits piece b and merges b's end with c.
+        val window = listOf(track("b1", "b", "I"), track("b2", "b", "II"), track("n", null), track("c1", "c", "I"))
+        val changed = NewTrackGrouping.apply(window, answer(0, 1, 1, 1))
+        assertEquals(listOf("n"), changed.map { it.videoId })
+        val after = arrangeAlphabetically(window.map { t -> changed.find { it.videoId == t.videoId } ?: t }).second
+        assertEquals(1, after.count { p -> p.tracks.map { it.videoId }.containsAll(listOf("b1", "b2")) })
+        assertEquals(1, after.count { p -> p.tracks.any { it.videoId == "c1" } })
+    }
+
+    @Test
+    fun `a stray track dropped into a piece does not break it up`() {
+        val order = listOf(track("b1", "b", "I"), track("s", "s"), track("b2", "b", "II"))
+        assertEquals(listOf(2, 1), arrangeAlphabetically(order).second.map { it.tracks.size })
+    }
+
+    @Test
+    fun `a late movement finds its place in a layout loaded by hand`() {
+        val order = listOf(
+            track("b1", "b", "I").copy(position = 1), track("n", "b", "II"),
+            track("b3", "b", "III").copy(position = 2), track("z", "z").copy(position = 0),
+        )
+        assertEquals(listOf("z", "b1", "n", "b3"), arrangeAlphabetically(order).first.map { it.videoId })
+    }
+
+    @Test
+    fun `scrambling the playlist changes nothing once a piece is settled`() {
+        val order = listOf(
+            part("aria", "g", "Bach: Goldberg Variations", "Gould"),
+            part("var1", "g", "Bach: Goldberg Variations", "Gould"),
+            part("capo", "g", "Bach: Goldberg Variations", "Gould"),
+            part("m1", "m", "Mozart: Symphony No. 40", "Gardiner"),
+            part("b1", "b", "Beethoven: Symphony No. 5", "Bernstein"),
+            part("b2", "b", "Beethoven: Symphony No. 5", "Bernstein"),
+        )
+        val before = arrangeAlphabetically(order)
+        val settled = NewTrackGrouping.settle(order)
+        repeat(20) { seed ->
+            val after = arrangeAlphabetically(settled.shuffled(kotlin.random.Random(seed)))
+            assertEquals(before.first.map { it.videoId }, after.first.map { it.videoId })
+            assertEquals(before.second.map { it.partLabels }, after.second.map { it.partLabels })
+        }
+    }
 }

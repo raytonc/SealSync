@@ -189,6 +189,16 @@
             android:name=".player.widget.PlayerWidgetReceiver"
             android:exported="false" />
 
+        <!--
+            Reads and replaces the player's grouping and order as a JSON file, over adb.
+            DUMP is held by the adb shell and the system, never by an installed app.
+        -->
+        <provider
+            android:name=".player.LibraryProvider"
+            android:authorities="${applicationId}.library"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
         <!-- BIND_REMOTEVIEWS keeps anything but the launcher from reading the list. -->
         <service
             android:name=".player.widget.PlayerWidgetService"

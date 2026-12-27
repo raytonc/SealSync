@@ -23,6 +23,9 @@ import com.junkfood.seal.util.NotificationUtil
 import com.junkfood.seal.util.TagUtil
 import com.junkfood.seal.util.PlaylistResult
 import com.junkfood.seal.util.RETAG_TEMP_PREFIX
+import com.junkfood.seal.util.APPROVED_DELETIONS
+import com.junkfood.seal.util.PLAYLIST_ORDER
+import com.junkfood.seal.util.PreferenceUtil.updateString
 import com.junkfood.seal.util.PreferenceUtil.getString
 import com.junkfood.seal.util.PreferenceUtil.getInt
 import com.junkfood.seal.util.PreferenceUtil.updateInt
@@ -284,7 +287,15 @@ object Downloader {
          * card said exactly the wrong thing when it could not tell the two apart.
          */
         val error: String? = null,
-    )
+        /**
+         * Video ids whose files the run would have deleted, when there were too many to
+         * delete without asking. The run stopped there and changed nothing.
+         */
+        val heldDeletions: Set<String> = emptySet(),
+    ) {
+        /** The card has to stay until the user answers it. */
+        val needsAttention: Boolean get() = error != null || heldDeletions.isNotEmpty()
+    }
 
     private val mutableDownloaderState: MutableStateFlow<State> = MutableStateFlow(State.Idle)
 
@@ -429,6 +440,15 @@ object Downloader {
     fun clearSyncResult() {
         mutableSyncResult.update { null }
     }
+
+    /** Lets the next sync delete the tracks the last one stopped to ask about. */
+    fun approveHeldDeletions() {
+        val held = syncResult.value?.heldDeletions.orEmpty()
+        APPROVED_DELETIONS.updateString((approvedDeletions() + held).joinToString("\n"))
+    }
+
+    private fun approvedDeletions(): Set<String> =
+        APPROVED_DELETIONS.getString().lines().filterTo(mutableSetOf()) { it.isNotBlank() }
 
     /**
      * Stops an in-flight sync. Every queued item checks the state once it takes its
@@ -619,6 +639,7 @@ object Downloader {
             // card could only render as "already up to date" -- the most misleading thing
             // it could possibly say about a sync that never got as far as comparing.
             var abortReason: String? = null
+            var heldDeletions = emptySet<String>()
 
             try {
                 val preferences = syncDownloadPreferences()
@@ -700,6 +721,16 @@ object Downloader {
                 // Step 5: delete identifiable local files that no longer belong to any playlist.
                 // Only files carrying an id are eligible, so untracked files are never touched.
                 val filesToDelete = filesByVideoId.filterKeys { it !in remote.videos }
+                // Approval lapses once a track is back in a playlist or its file is gone.
+                val approved = approvedDeletions().intersect(filesToDelete.keys)
+                APPROVED_DELETIONS.updateString(approved.joinToString("\n"))
+                heldDeletions = DeletionLimit.needsApproval(filesToDelete.keys, approved)
+                if (heldDeletions.isNotEmpty()) {
+                    // Stops the downloads too: a listing this far off may be a mistake in
+                    // what it adds as well as in what it leaves out.
+                    Log.w(TAG, "syncPlaylists: ${heldDeletions.size} deletions need approval")
+                    return@launch
+                }
                 if (filesToDelete.isNotEmpty()) updatePhase(Phase.Deleting)
                 // Counts files actually removed, not files attempted. A delete can fail --
                 // the provider revokes the grant, the file is gone already, the card is
@@ -756,6 +787,9 @@ object Downloader {
                 // never look at again -- they are present and correct as far as every other
                 // step is concerned. This is also what backfills a library downloaded before
                 // any track numbers were written.
+                // The player reads the order from here, because a file this install did not
+                // download cannot be retagged and so never gets a stored position.
+                PLAYLIST_ORDER.updateString(remote.positions.keys.joinToString("\n"))
                 retagDriftedFiles(
                     filesByVideoId = filesByVideoId,
                     filesByNormalizedName = filesByNormalizedName,
@@ -857,6 +891,7 @@ object Downloader {
                     // Whoever cancelled flipped the state off DownloadingPlaylist first.
                     cancelled = downloaderState.value !is State.DownloadingPlaylist,
                     error = abortReason,
+                    heldDeletions = heldDeletions,
                     silent = silent,
                 )
             }
@@ -1752,26 +1787,35 @@ object Downloader {
         failed: Int = 0,
         cancelled: Boolean = false,
         error: String? = null,
+        heldDeletions: Set<String> = emptySet(),
         silent: Boolean = false,
     ) {
         // No early return on a non-running state: a cancelled sync reaches here in
         // [State.Draining], with the ongoing notification still posted. Both steps below
         // are idempotent, so running them twice is harmless. The [updateState] at the end
         // is what releases the claim the draining run was still holding.
-        NotificationUtil.finishPlaylistNotification(downloaded, deleted, failed, cancelled, error)
+        NotificationUtil.finishPlaylistNotification(
+            downloaded, deleted, failed, cancelled, error, heldDeletions.size
+        )
         // Said once, whatever the outcome. The summary card covers the app, but a sync
         // started from the launcher shortcut never shows it, and the run would otherwise
         // finish in complete silence. A scheduled run is the exception: it has the
         // completion notification just below, and nobody is waiting on a toast for work
         // they did not start.
         if (!silent) {
-            ToastUtil.showToast(syncOutcomeText(downloaded, deleted, failed, cancelled, error))
+            ToastUtil.showToast(
+                syncOutcomeText(
+                    downloaded, deleted, failed, cancelled, error, heldDeletions.size
+                )
+            )
         }
         // A finished run leaves only what still needs attention.
         retainFailedTracks()
         // Publish the outcome for the summary card. This is the in-app replacement for the
         // completion toast, which was the only sign a sync had ever finished.
-        mutableSyncResult.update { SyncResult(downloaded, deleted, cancelled, failed, error) }
+        mutableSyncResult.update {
+            SyncResult(downloaded, deleted, cancelled, failed, error, heldDeletions)
+        }
         updateState(State.Idle)
         // The player's track list and order come from the folder and the tags this run
         // may have just changed. Reloading also groups any new tracks into pieces.
@@ -1794,8 +1838,13 @@ object Downloader {
         failed: Int,
         cancelled: Boolean,
         error: String?,
+        held: Int,
     ): String {
         if (error != null) return error
+        if (held > 0) {
+            return context.getString(R.string.sync_result_held) + ": " +
+                    context.getString(R.string.sync_held_deletions, held)
+        }
 
         val parts = listOfNotNull(
             downloaded.takeIf { it > 0 }?.let { context.getString(R.string.sync_downloaded, it) },

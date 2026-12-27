@@ -12,15 +12,14 @@ import com.junkfood.seal.util.AUDIO_EXTENSIONS
 import com.junkfood.seal.util.AudioFileData
 import com.junkfood.seal.util.DatabaseUtil
 import com.junkfood.seal.util.GEMINI_API_KEY
-import com.junkfood.seal.util.GROUPING_PROMPT_VERSION
-import com.junkfood.seal.util.PreferenceUtil.getInt
-import com.junkfood.seal.util.PreferenceUtil.updateInt
+import com.junkfood.seal.util.PLAYLIST_ORDER
 import com.junkfood.seal.util.PLAYER_WIDGET_EXPANDED
 import com.junkfood.seal.util.PreferenceUtil.getString
 import com.junkfood.seal.util.PreferenceUtil.getStringSet
 import com.junkfood.seal.util.PreferenceUtil.updateStringSet
 import com.junkfood.seal.util.RETAG_TEMP_PREFIX
 import com.junkfood.seal.util.scanAudioFilesWithDocumentFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -37,7 +36,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
 
 /**
  * The downloaded library, grouped into pieces and listed A to Z.
@@ -46,9 +44,10 @@ import java.util.UUID
  * widget, so all three show the same list and the same expanded pieces.
  *
  * Tracks are first read in the sync's order: playlists in the order they were added, each
- * in its own order, from the [TrackTag] rows a sync writes. Files with no row yet (a fresh
- * install, or tracks a sync has not retagged) are ordered by their album and track-number
- * tags, which earlier syncs wrote into the files themselves, and then by title. Grouping
+ * in its own order, as the last sync listed them ([PLAYLIST_ORDER]), or failing that from
+ * the [TrackTag] rows a sync writes. Files with neither (a fresh install that has not
+ * synced yet) are ordered by their album and track-number tags, which earlier syncs wrote
+ * into the files themselves, and then by title. Grouping
  * works on that order, because it keeps a piece's parts together. The list and the play
  * queue then put whole pieces A to Z; see [arrangeAlphabetically].
  */
@@ -116,27 +115,45 @@ object PlayerLibrary {
                 return@withContext
             }
             publish(tracks)
-            // A grouping made under an older prompt is redone in full, once. Otherwise
-            // only tracks that have never been grouped go to Gemini.
-            val outdated = GROUPING_PROMPT_VERSION.getInt() < GeminiGrouper.PROMPT_VERSION
-            when {
-                outdated -> startGrouping(onlyNew = false)
-                tracks.any { it.pieceKey == null } -> startGrouping(onlyNew = true)
-            }
+            if (tracks.any { it.pieceKey == null }) startGrouping()
         }
     }
 
+    /** The library as shown, as a [LibraryLayout] file. */
+    suspend fun exportLayout(): String {
+        ensureLoaded()
+        return LibraryLayout.encode(mutableState.value.pieces)
+    }
+
     /**
-     * Asks Gemini again for the whole library. The old grouping stays in place until the
-     * new one arrives, so a failed request leaves the list as it was.
+     * Replaces the grouping and order with those in a [LibraryLayout] file, without Gemini.
      *
-     * This is also how a new movement joins a piece already in the library: grouping
-     * after a sync only looks at the new tracks, so it cannot know that.
+     * Tracks the file does not mention keep their grouping and are listed A to Z among the
+     * rest. Throws [IllegalArgumentException], changing nothing, when the file is not usable.
      */
-    fun regroup() {
-        App.applicationScope.launch(Dispatchers.IO) {
-            ensureLoaded()
-            startGrouping(onlyNew = false)
+    suspend fun importLayout(text: String) {
+        ensureLoaded()
+        loadMutex.withLock {
+            val known = mutableState.value.tracks.mapTo(mutableSetOf()) { it.videoId }
+            val places = LibraryLayout.decode(text, known)
+            // A request already running would overwrite the layout when it finishes. Not
+            // joined: the network call only notices once Gemini answers.
+            groupingJob?.cancel()
+            val rows = DatabaseUtil.getAllTrackMetadata().map { row ->
+                val place = places[row.videoId]
+                    ?: return@map row.copy(position = null)
+                row.copy(
+                    pieceKey = place.pieceKey,
+                    pieceTitle = place.pieceTitle,
+                    piecePerformer = place.performer,
+                    partLabel = place.part,
+                    position = place.position,
+                )
+            }
+            DatabaseUtil.upsertTrackMetadata(rows)
+            mutableState.update { it.copy(grouping = GroupingStatus.Idle) }
+            Log.d(TAG, "importLayout: placed ${places.size} of ${known.size} tracks")
+            reloadLocked()
         }
     }
 
@@ -175,6 +192,8 @@ object PlayerLibrary {
 
         val metadata = cached + fresh.associateBy { it.videoId }
         val order = playOrder()
+        val listed = PLAYLIST_ORDER.getString().lineSequence()
+            .withIndex().associate { (i, id) -> id to i }
 
         return fileById.mapNotNull { (videoId, file) ->
             val meta = metadata[videoId] ?: return@mapNotNull null
@@ -190,11 +209,14 @@ object PlayerLibrary {
                 pieceTitle = meta.pieceTitle,
                 piecePerformer = meta.piecePerformer,
                 partLabel = meta.partLabel,
+                position = meta.position,
             )
         }.sortedWith(
-            // Recorded positions first. Without one, the file's own album and track tags,
-            // which a sync from another install of the app (or an older version) wrote.
-            compareBy<Track> { order[it.videoId]?.first ?: Int.MAX_VALUE }
+            // The last sync's listing first, then recorded positions, then the file's own
+            // album and track tags, which a sync from another install of the app (or an
+            // older version) wrote.
+            compareBy<Track> { listed[it.videoId] ?: Int.MAX_VALUE }
+                .thenBy { order[it.videoId]?.first ?: Int.MAX_VALUE }
                 .thenBy { order[it.videoId]?.second ?: 0 }
                 .thenBy { it.album.orEmpty().lowercase() }
                 .thenBy { if (it.trackNumber > 0) it.trackNumber else Int.MAX_VALUE }
@@ -281,15 +303,10 @@ object PlayerLibrary {
     // --- Grouping ---
 
     /**
-     * Groups tracks with Gemini in the background.
-     *
-     * With [onlyNew], only tracks with no piece yet are sent, on the assumption that new
-     * tracks form pieces among themselves and never extend one already in the library. That
-     * keeps the cost proportional to what a sync added rather than to the library's size:
-     * adding a four-movement symphony is one small request whatever else is there. Without
-     * it, the whole library is sent, which is what "Regroup with Gemini" does.
+     * Groups the tracks that have no piece yet with Gemini, in the background. Pieces
+     * already grouped stay as they are; see [NewTrackGrouping].
      */
-    private fun startGrouping(onlyNew: Boolean) {
+    private fun startGrouping() {
         if (groupingJob?.isActive == true) return
         val apiKey = GEMINI_API_KEY.getString()
         if (apiKey.isBlank()) {
@@ -298,31 +315,41 @@ object PlayerLibrary {
             return
         }
         groupingJob = App.applicationScope.launch(Dispatchers.IO) {
-            // Playlist order, so a piece's new parts reach Gemini next to each other.
-            val tracks = mutableState.value.playlistOrder
-                .let { all -> if (onlyNew) all.filter { it.pieceKey == null } else all }
-            if (tracks.isEmpty()) return@launch
-            Log.d(TAG, "grouping ${tracks.size} tracks (onlyNew=$onlyNew)")
-            mutableState.update { it.copy(grouping = GroupingStatus.Running(tracks.size)) }
+            val order = mutableState.value.playlistOrder
+            val new = order.count { it.pieceKey == null }
+            if (new == 0) return@launch
+            val windows = NewTrackGrouping.windows(order)
+            Log.d(TAG, "grouping $new new tracks, looking at ${windows.sumOf { it.size }}")
+            mutableState.update { it.copy(grouping = GroupingStatus.Running(new)) }
             onChanged?.invoke()
-            runCatching { group(tracks, apiKey) }.onSuccess { rows ->
-                DatabaseUtil.upsertTrackMetadata(rows)
-                // Only a full pass brings the whole library up to the current prompt.
-                if (!onlyNew) GROUPING_PROMPT_VERSION.updateInt(GeminiGrouper.PROMPT_VERSION)
-                val byId = rows.associateBy { it.videoId }
-                val updated = mutableState.value.playlistOrder.map { t ->
-                    byId[t.videoId]?.let {
-                        t.copy(
-                            pieceKey = it.pieceKey,
-                            pieceTitle = it.pieceTitle,
-                            piecePerformer = it.piecePerformer,
-                            partLabel = it.partLabel,
-                        )
-                    } ?: t
+            runCatching {
+                val assignments = assign(windows.flatten(), apiKey).iterator()
+                windows.flatMap { window ->
+                    NewTrackGrouping.apply(window, window.map { assignments.next() })
                 }
+            }.onSuccess { changed ->
+                val new = changed.associateBy { it.videoId }
+                val settled = NewTrackGrouping.settle(
+                    mutableState.value.playlistOrder.map { new[it.videoId] ?: it }
+                )
+                val byId = settled.associateBy { it.videoId }
+                DatabaseUtil.upsertTrackMetadata(
+                    DatabaseUtil.getAllTrackMetadata().mapNotNull { row ->
+                        byId[row.videoId]?.let {
+                            row.copy(
+                                pieceKey = it.pieceKey,
+                                pieceTitle = it.pieceTitle,
+                                piecePerformer = it.piecePerformer,
+                                partLabel = it.partLabel,
+                                position = it.position,
+                            )
+                        }
+                    }
+                )
                 mutableState.update { it.copy(grouping = GroupingStatus.Idle) }
-                publish(updated)
+                publish(settled)
             }.onFailure { e ->
+                if (e is CancellationException) throw e
                 Log.e(TAG, "grouping failed", e)
                 mutableState.update {
                     it.copy(grouping = GroupingStatus.Failed(e.message ?: "Grouping failed"))
@@ -332,45 +359,27 @@ object PlayerLibrary {
         }
     }
 
-    /**
-     * Groups [tracks], which are in playlist order, and returns a row for each.
-     *
-     * Every piece gets a fresh key, so new tracks never merge into a piece that was
-     * grouped earlier, even when they happen to sit next to it.
-     */
-    private suspend fun group(tracks: List<Track>, apiKey: String): List<TrackMetadata> {
-        val result = mutableListOf<TrackMetadata>()
-        var previousKey: String? = null
-        var previousIdentity: String? = null
-        var previousPiece = -1
+    /** Asks Gemini about [tracks], in as many requests as it takes. One answer per track. */
+    private suspend fun assign(
+        tracks: List<Track>,
+        apiKey: String,
+    ): List<GeminiGrouper.Assignment> {
+        val result = mutableListOf<GeminiGrouper.Assignment>()
         tracks.chunked(GeminiGrouper.CHUNK_SIZE).forEach { chunk ->
-            val assignments = GeminiGrouper.group(
+            val answer = GeminiGrouper.group(
                 chunk.map { GeminiGrouper.Input(it.title, it.artist) }, apiKey
             )
-            chunk.zip(assignments).forEachIndexed { i, (track, a) ->
-                // Within a chunk the model's own pieces decide, so two recordings it names
-                // identically still stay apart. A piece cut in two by a chunk boundary
-                // comes back as two pieces, so at a chunk's first track the title and
-                // performer decide whether it continues the previous one.
-                val identity = "${a.pieceTitle}\u0000${a.performer}"
-                val continues = if (i == 0) identity == previousIdentity
-                else a.pieceIndex == previousPiece
-                val key = previousKey.takeIf { continues } ?: UUID.randomUUID().toString()
-                previousKey = key
-                previousIdentity = identity
-                previousPiece = a.pieceIndex
-                result += TrackMetadata(
-                    videoId = track.videoId,
-                    title = track.title,
-                    artist = track.artist,
-                    durationMs = track.durationMs,
-                    album = track.album,
-                    trackNumber = track.trackNumber,
-                    pieceKey = key,
-                    pieceTitle = a.pieceTitle,
-                    piecePerformer = a.performer,
-                    partLabel = a.part,
-                )
+            // Each request numbers its pieces from zero. A piece cut in two by the boundary
+            // comes back as two, which the same title and performer put back together.
+            val last = result.lastOrNull()
+            val first = answer.first()
+            val offset = (result.maxOfOrNull { it.pieceIndex } ?: -1) + 1
+            val continues = last != null && last.pieceTitle == first.pieceTitle &&
+                    last.performer == first.performer
+            result += answer.map {
+                val index = if (continues && it.pieceIndex == first.pieceIndex) last!!.pieceIndex
+                else it.pieceIndex + offset
+                it.copy(pieceIndex = index)
             }
         }
         return result

@@ -15,6 +15,8 @@ data class Track(
     val pieceTitle: String?,
     val piecePerformer: String?,
     val partLabel: String?,
+    /** Settled place in the list, or null for a track that has none yet. */
+    val position: Int? = null,
 )
 
 /**
@@ -128,11 +130,16 @@ internal fun buildPieces(tracks: List<Track>): List<Piece> {
 
 /**
  * Orders whole pieces A to Z by title, which starts with the composer, so the list reads
- * Bach, Beethoven, Brahms, Dvořák, Mozart. A piece's own parts keep their order.
+ * Bach, Beethoven, Brahms, Dvořák, Mozart. A new piece's parts are in playlist order.
  *
- * Takes tracks in playlist order, because pieces are found as runs of neighbours there.
- * Returns the tracks in the new order with pieces rebuilt to match, so each piece's
- * [Piece.startIndex] points into the returned list.
+ * Every track with a piece's key is in that piece, wherever it sits in the playlist, so
+ * nothing added or moved can break up a piece already grouped. Returns the tracks in the
+ * new order with pieces built to match, so each piece's [Piece.startIndex] points into the
+ * returned list.
+ *
+ * Tracks with a [Track.position] keep that order, of pieces and of parts. The others are
+ * fitted in: a part by playlist order within its piece, a piece in front of the first
+ * one that sorts after it.
  *
  * Accents and case are ignored ("Dvořák" sorts with "Dvorak"), and numbers compare by
  * value, so Symphony No. 9 comes before No. 10. Ties, such as the same work by two
@@ -143,14 +150,32 @@ internal fun arrangeAlphabetically(playlistOrder: List<Track>): Pair<List<Track>
     // A one-track piece shows its own title, but Gemini's piece title is what puts the
     // composer first ("Bach: ..." rather than "J.S. Bach: ..."), so that sorts.
     fun sortKey(piece: Piece) = piece.tracks.first().pieceTitle ?: piece.title
-    val sorted = buildPieces(playlistOrder).withIndex()
-        .sortedWith(
-            compareBy<IndexedValue<Piece>, String>(collator) { sortKey(it.value) }
-                .thenBy(collator) { it.value.performer }
-                .thenBy { it.index }
-        )
-        .map { it.value }
-    val tracks = sorted.flatMap { it.tracks }
+    val alphabetical = compareBy<Piece, String>(collator) { sortKey(it) }
+        .thenBy(collator) { it.performer }
+    val rank = playlistOrder.withIndex().associate { (i, t) -> t.videoId to i }
+
+    val pieces = playlistOrder.groupBy { it.pieceKey ?: "ungrouped ${it.videoId}" }.values
+        .map { members ->
+            val (placed, unplaced) = members.partition { it.position != null }
+            val parts = placed.sortedBy { it.position }.toMutableList()
+            unplaced.forEach { track ->
+                val at = parts.indexOfFirst { rank.getValue(it.videoId) > rank.getValue(track.videoId) }
+                parts.add(if (at < 0) parts.size else at, track)
+            }
+            buildPieces(parts).single()
+        }
+    fun place(piece: Piece) = piece.tracks.mapNotNull { it.position }.minOrNull()
+    val arranged = pieces.filter { place(it) != null }.sortedBy { place(it) }.toMutableList()
+    val byLetter = pieces.filter { place(it) == null }.sortedWith(alphabetical)
+    if (arranged.isEmpty()) {
+        arranged += byLetter
+    } else {
+        byLetter.forEach { piece ->
+            val at = arranged.indexOfFirst { alphabetical.compare(it, piece) > 0 }
+            arranged.add(if (at < 0) arranged.size else at, piece)
+        }
+    }
+    val tracks = arranged.flatMap { it.tracks }
     return tracks to buildPieces(tracks)
 }
 

@@ -42,7 +42,6 @@ import com.junkfood.seal.ui.component.SyncSummaryCard
 import com.junkfood.seal.ui.page.download.rememberSyncAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -98,7 +97,6 @@ import com.junkfood.seal.player.PlayerRow
 import com.junkfood.seal.player.buildRows
 import com.junkfood.seal.player.formatDuration
 import com.junkfood.seal.ui.common.AsyncImageImpl
-import com.junkfood.seal.util.ToastUtil
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -134,7 +132,7 @@ fun PlayerPage(
     // A clean result clears itself after a moment; a failed one waits to be dismissed.
     LaunchedEffect(syncResult) {
         val result = syncResult ?: return@LaunchedEffect
-        if (result.error != null) return@LaunchedEffect
+        if (result.needsAttention) return@LaunchedEffect
         delay(6000)
         Downloader.clearSyncResult()
     }
@@ -216,15 +214,6 @@ fun PlayerPage(
                                 onClick = { menuOpen = false; navigateToQueue() },
                             )
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.player_regroup)) },
-                                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
-                                onClick = {
-                                    menuOpen = false
-                                    PlayerLibrary.regroup()
-                                    ToastUtil.makeToast(context.getString(R.string.player_regroup_started))
-                                },
-                            )
-                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.player_rescan)) },
                                 leadingIcon = { Icon(Icons.Outlined.Refresh, null) },
                                 onClick = { menuOpen = false; PlayerLibrary.reloadAsync() },
@@ -258,6 +247,10 @@ fun PlayerPage(
                     SyncSummaryCard(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         result = result,
+                        onDeleteHeld = {
+                            Downloader.approveHeldDeletions()
+                            sync()
+                        },
                         onDismiss = { Downloader.clearSyncResult() },
                     )
                 }

@@ -72,6 +72,9 @@
     <string name="sync_result_complete">Sync complete</string>
     <string name="sync_result_cancelled">Sync cancelled</string>
     <string name="sync_result_failed">Sync failed</string>
+    <string name="sync_result_held">Sync paused</string>
+    <string name="sync_held_deletions">%1$d tracks would be deleted</string>
+    <string name="sync_delete_held">Delete</string>
     <string name="sync_result_nothing_changed">Nothing was changed</string>
     <string name="sync_result_added">%1$d added</string>
     <string name="sync_result_removed">%1$d removed</string>
@@ -153,11 +156,9 @@
     <string name="player_pause">Pause</string>
     <string name="player_next">Next</string>
     <string name="player_previous">Previous</string>
-    <string name="player_regroup">Regroup with Gemini</string>
     <string name="player_grouping">Grouping %1$d tracks with Gemini…</string>
     <string name="player_grouping_failed">Grouping failed: %1$s</string>
     <string name="player_grouping_no_key">Add a Gemini API key in Settings to group tracks into pieces</string>
-    <string name="player_regroup_started">Regrouping the library</string>
     <plurals name="player_parts">
         <item quantity="one">%d part</item>
         <item quantity="other">%d parts</item>

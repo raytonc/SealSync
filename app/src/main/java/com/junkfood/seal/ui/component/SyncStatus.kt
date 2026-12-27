@@ -28,6 +28,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -224,9 +225,11 @@ private fun PulsingDownloadIcon(tint: Color) {
 fun SyncSummaryCard(
     modifier: Modifier = Modifier,
     result: Downloader.SyncResult,
+    onDeleteHeld: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val failed = result.error != null
+    val held = result.heldDeletions.isNotEmpty()
     val changed = result.downloaded > 0 || result.deleted > 0
 
     // Every string resolved up front and unconditionally. `stringResource` is composable,
@@ -240,10 +243,14 @@ fun SyncSummaryCard(
     val addedText = stringResource(R.string.sync_result_added, result.downloaded)
     val removedText = stringResource(R.string.sync_result_removed, result.deleted)
     val failedText = stringResource(R.string.sync_result_failed_count, result.failed)
+    val titleHeld = stringResource(R.string.sync_result_held)
+    val heldText = stringResource(R.string.sync_held_deletions, result.heldDeletions.size)
+    val deleteText = stringResource(R.string.sync_delete_held)
     val nothingChangedText = stringResource(R.string.sync_result_nothing_changed)
 
     val title = when {
         failed -> titleFailed
+        held -> titleHeld
         result.cancelled -> titleCancelled
         changed || result.failed > 0 -> titleComplete
         // Only here is "up to date" actually true: the run compared everything and found
@@ -255,6 +262,7 @@ fun SyncSummaryCard(
     // explicitly when a cancelled run managed nothing rather than leaving a bare title.
     val detail = when {
         failed -> result.error
+        held -> heldText
         else -> listOfNotNull(
             addedText.takeIf { result.downloaded > 0 },
             removedText.takeIf { result.deleted > 0 },
@@ -266,10 +274,10 @@ fun SyncSummaryCard(
     // Failures are not a neutral outcome, so they do not get the same calm green surface as
     // a clean run.
     val container =
-        if (failed) MaterialTheme.colorScheme.errorContainer
+        if (result.needsAttention) MaterialTheme.colorScheme.errorContainer
         else MaterialTheme.colorScheme.secondaryContainer
     val onContainer =
-        if (failed) MaterialTheme.colorScheme.onErrorContainer
+        if (result.needsAttention) MaterialTheme.colorScheme.onErrorContainer
         else MaterialTheme.colorScheme.onSecondaryContainer
 
     Surface(
@@ -283,7 +291,7 @@ fun SyncSummaryCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                imageVector = if (failed) Icons.Outlined.ErrorOutline
+                imageVector = if (result.needsAttention) Icons.Outlined.ErrorOutline
                 else Icons.Outlined.CheckCircle,
                 contentDescription = null,
                 modifier = Modifier.size(26.dp),
@@ -303,6 +311,9 @@ fun SyncSummaryCard(
                         color = onContainer.copy(alpha = 0.8f),
                     )
                 }
+            }
+            if (held) {
+                TextButton(onClick = onDeleteHeld) { Text(deleteText, color = onContainer) }
             }
             IconButton(onClick = onDismiss) {
                 Icon(
@@ -350,6 +361,7 @@ private fun SyncFailedPreview() {
                 deleted = 0,
                 error = "Could not read your playlists, so nothing was changed",
             ),
+            onDeleteHeld = {},
             onDismiss = {},
         )
     }
@@ -361,6 +373,7 @@ private fun SyncSummaryPreview() {
     PreviewThemeLight {
         SyncSummaryCard(
             result = Downloader.SyncResult(downloaded = 4, deleted = 1),
+            onDeleteHeld = {},
             onDismiss = {},
         )
     }

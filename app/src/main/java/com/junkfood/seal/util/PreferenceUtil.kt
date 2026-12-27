@@ -28,8 +28,11 @@ const val YOUTUBE_CHANNEL_HANDLE = "youtube_channel_handle"
 /** Gemini API key, used to group tracks into pieces. Optional: without it nothing collapses. */
 const val GEMINI_API_KEY = "gemini_api_key"
 
-/** The [com.junkfood.seal.player.GeminiGrouper.PROMPT_VERSION] the stored grouping came from. */
-const val GROUPING_PROMPT_VERSION = "grouping_prompt_version"
+/** Every video id in the order the last sync listed them, one per line. */
+const val PLAYLIST_ORDER = "playlist_order"
+
+/** Video ids whose files the user has agreed to let a sync delete, one per line. */
+const val APPROVED_DELETIONS = "approved_deletions"
 
 /** Pieces expanded in the player widget, as [com.junkfood.seal.player.Piece.id]s. */
 const val PLAYER_WIDGET_EXPANDED = "player_widget_expanded"
@@ -131,6 +134,8 @@ private val StringPreferenceDefaults = mapOf(
     YOUTUBE_API_KEY to "",
     YOUTUBE_CHANNEL_HANDLE to "",
     GEMINI_API_KEY to "",
+    PLAYLIST_ORDER to "",
+    APPROVED_DELETIONS to "",
 )
 
 private val BooleanPreferenceDefaults = mapOf(
